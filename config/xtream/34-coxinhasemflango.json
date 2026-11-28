@@ -1,0 +1,8 @@
+{
+  "id": "coxinhasemflango",
+  "sourceName": "Coxinha sem Frango",
+  "base": "http://REPLACE_WITH_SOURCE_HOST",
+  "username": "REPLACE_WITH_USERNAME",
+  "password": "REPLACE_WITH_PASSWORD",
+  "xtreamTimeoutMs": 25000
+}

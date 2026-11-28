@@ -1,0 +1,13 @@
+{
+  "id": "ovo54",
+  "sourceName": "OVO54",
+  "base": "http://REPLACE_WITH_SOURCE_HOST",
+  "username": "REPLACE_WITH_USERNAME",
+  "password": "REPLACE_WITH_PASSWORD",
+  "xtreamTimeoutMs": 25000,
+  "vodCategoryIds": [
+    "4744",
+    "4708",
+    "4692"
+  ]
+}
