@@ -1,0 +1,10 @@
+{
+  "id": "fenixx-65911963",
+  "sourceName": "Fenixx 65911963",
+  "base": "http://fenixx.sbs:80",
+  "username": "65911963",
+  "password": "53666179",
+  "playlistUrl": "http://fenixx.sbs:80/get.php?username=65911963&password=53666179&type=m3u_plus",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

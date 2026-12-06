@@ -1,0 +1,10 @@
+{
+  "id": "projetotouro",
+  "sourceName": "Projeto Touro V2",
+  "base": "http://projetotourov2.pro",
+  "username": "444395339979",
+  "password": "881500911673",
+  "playlistUrl": "http://projetotourov2.pro/get.php?username=444395339979&password=881500911673&type=m3u_plus&output=ts",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

@@ -1,0 +1,10 @@
+{
+  "id": "wovava",
+  "sourceName": "Wovava",
+  "base": "http://wovava.top",
+  "username": "93475247",
+  "password": "v488P1096v",
+  "playlistUrl": "http://wovava.top/get.php?username=93475247&password=v488P1096v&type=m3u_plus",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

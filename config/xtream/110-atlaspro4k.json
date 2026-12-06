@@ -1,0 +1,10 @@
+{
+  "id": "atlaspro4k",
+  "sourceName": "Atlas Pro 4K",
+  "base": "http://line.atlaspro4k.me:80",
+  "username": "0722d595c7",
+  "password": "8bfea613ce3b",
+  "playlistUrl": "http://line.atlaspro4k.me:80/get.php?username=0722d595c7&password=8bfea613ce3b&type=m3u_plus&output=ts",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

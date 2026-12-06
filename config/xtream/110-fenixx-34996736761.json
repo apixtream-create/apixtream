@@ -1,0 +1,10 @@
+{
+  "id": "fenixx-34996736761",
+  "sourceName": "Fenixx 34996736761",
+  "base": "http://fenixx.sbs:80",
+  "username": "34996736761",
+  "password": "DhAm73",
+  "playlistUrl": "http://fenixx.sbs:80/xmltv.php?username=34996736761&password=DhAm73",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

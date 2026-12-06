@@ -1,0 +1,10 @@
+{
+  "id": "fastuhdvip",
+  "sourceName": "Fast UHD VIP",
+  "base": "http://fastuhdvip.top",
+  "username": "44175348",
+  "password": "97738424",
+  "playlistUrl": "http://fastuhdvip.top/get.php?username=44175348&password=97738424&type=m3u_plus&output=ts",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

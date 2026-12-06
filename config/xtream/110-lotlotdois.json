@@ -1,0 +1,10 @@
+{
+  "id": "lotlotdois",
+  "sourceName": "LotLot Dois",
+  "base": "http://lotlotdois.lat",
+  "username": "marcosvinicius",
+  "password": "2487686544",
+  "playlistUrl": "http://lotlotdois.lat/get.php?username=marcosvinicius&password=2487686544&type=m3u_plus&output=m3u8",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}

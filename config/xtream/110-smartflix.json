@@ -1,0 +1,10 @@
+{
+  "id": "smartflix",
+  "sourceName": "SmartFlix",
+  "base": "http://smartflix.fun",
+  "username": "289748845",
+  "password": "889568619",
+  "playlistUrl": "http://smartflix.fun/get.php?username=289748845&password=889568619&type=m3u_plus",
+  "xtreamTimeoutMs": 25000,
+  "m3uTimeoutMs": 25000
+}
