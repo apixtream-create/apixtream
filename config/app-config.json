@@ -23,15 +23,14 @@
     "framextv"
   ],
   "XTREAM_SEARCH_PRIORITY": [
-    "auth-cnx",
+    "cerejadoce",
     "one-tv",
     "oneplayfastpro",
     "4kplay",
     "clbtw",
-    "fibers",
+    "murbax",
     "afg154",
-    "appdns",
-    "ovo54",
+    "teleflixhd",
     "anbinvlink",
     "5ce",
     "cms-central",
@@ -41,9 +40,16 @@
     "env-beleco",
     "env-novomundo",
     "lbplay",
-    "coxinhasemflango"
+    "lotlotdois",
+    "smartflix",
+    "wovava",
+    "fenixx-65911963",
+    "fenixx-34996736761",
+    "atlaspro4k",
+    "projetotouro",
+    "fastuhdvip"
   ],
-  "LIVE_TV_API_BASE": "https://api.reidoscanais.im",
+  "LIVE_TV_API_BASE": "https://api.reidoscanais.my",
   "LIVE_TV_CACHE_MS": "300000",
   "LIVE_TV_RESOLVE_CACHE_MS": "600000",
   "LIVE_TV_MAX_CAPTURE_PAGES": "8",
@@ -54,8 +60,8 @@
   "PROVIDER_RESOLVER_MAX_PAGES": "8",
   "M3U_SOURCE_TIMEOUT_MS": 25000,
   "M3U_TIMEOUT_MS": 25000,
-  "EMBEDTV_API_BASE": "https://embedtv.my",
-  "EMBEDTV_SOURCE_REFERER": "https://embedtv.my/",
+  "EMBEDTV_API_BASE": "https://embedtv.cc",
+  "EMBEDTV_SOURCE_REFERER": "https://embedtv.cc/",
   "EMBEDTV_FALLBACK_FILE": "./embedTV.json",
   "M3U_SOURCES": [
     {
