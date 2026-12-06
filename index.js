@@ -44,13 +44,7 @@ function loadSources(entries = null, appConfig = loadAppConfig()) {
     const username = String(entry.username || '');
     const password = String(entry.password || '');
     if (!username || !password || username.length > 256 || password.length > 256) throw new Error(`Credenciais ausentes ou inválidas na fonte ${id}.`);
-    const vodCategoryIds = Array.isArray(entry.vodCategoryIds)
-      ? [...new Set(entry.vodCategoryIds.map((value) => String(value).trim()).filter(Boolean))]
-      : [];
-    const seriesCategoryIds = Array.isArray(entry.seriesCategoryIds)
-      ? [...new Set(entry.seriesCategoryIds.map((value) => String(value).trim()).filter(Boolean))]
-      : [];
-    return { id, name, baseUrl, username, password, vodCategoryIds, seriesCategoryIds, priority: priority.has(id) ? priority.get(id) : Number.MAX_SAFE_INTEGER, sourceIndex: index };
+    return { id, name, baseUrl, username, password, priority: priority.has(id) ? priority.get(id) : Number.MAX_SAFE_INTEGER, sourceIndex: index };
   }).sort((a, b) => a.priority - b.priority || a.sourceIndex - b.sourceIndex).map(({ sourceIndex, ...source }) => source);
 }
 
@@ -189,24 +183,8 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
     const key = `${source.id}:${kind}`;
     const cached = catalogCache.get(key);
     if (!refresh && cached && cached.expiresAt > Date.now()) return cached.value;
-    const categoryIds = kind === 'vod' ? source.vodCategoryIds : kind === 'series' ? source.seriesCategoryIds : [];
-    let value;
-    if (Array.isArray(categoryIds) && categoryIds.length) {
-      const responses = await Promise.all(categoryIds.map((categoryId) => requestXtream(source, { action, category_id: categoryId }, remainingMs)));
-      const merged = new Map();
-      for (const response of responses) {
-        if (!Array.isArray(response)) throw new Error('catálogo upstream inválido');
-        for (const item of response) {
-          const id = itemId(item, kind);
-          const dedupeKey = id || JSON.stringify(item);
-          if (!merged.has(dedupeKey)) merged.set(dedupeKey, item);
-        }
-      }
-      value = [...merged.values()];
-    } else {
-      value = await requestXtream(source, { action }, remainingMs);
-      if (!Array.isArray(value)) throw new Error('catálogo upstream inválido');
-    }
+    const value = await requestXtream(source, { action }, remainingMs);
+    if (!Array.isArray(value)) throw new Error('catálogo upstream inválido');
     if (cacheMs > 0) catalogCache.set(key, { value, expiresAt: Date.now() + cacheMs });
     return value;
   }
@@ -398,10 +376,7 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
           });
         }
         return { source, streams };
-      } catch (error) {
-        // Falha definitiva desta fonte: não repetir nem manter a vaga ocupada.
-        return { source, streams: [], failed: true, errorCode: safeFailureCode(error) };
-      }
+      } catch { return { source, streams: [], failed: true }; }
     });
     const streams = outputs.flatMap((result) => result.streams);
     const completedIds = new Set(outputs.map((result) => result.source?.id).filter(Boolean));
@@ -410,7 +385,6 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
     const attemptedSources = outputs.map((result) => ({
       id: result.source.id,
       status: result.failed ? 'failed' : result.streams.length ? 'matched' : 'empty',
-      ...(result.failed && result.errorCode ? { code: result.errorCode } : {}),
       streams: result.streams.length
     }));
     const searchedSourceIds = searchSources.map((source) => source.id);
