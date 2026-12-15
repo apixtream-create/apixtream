@@ -29,8 +29,11 @@ function loadServiceConfig() {
 function loadSources(entries = null, appConfig = loadAppConfig()) {
   const directory = path.join(__dirname, 'config', 'xtream');
   const files = entries ? [] : (fs.existsSync(directory) ? fs.readdirSync(directory).filter((file) => file.endsWith('.json')).sort() : []);
-  const parsed = entries || files.map((file) => readJson(path.join(directory, file)));
-  if (!Array.isArray(parsed) || parsed.length > 50) throw new Error('As contas Xtream devem formar um array com no máximo 50 fontes.');
+  const parsed = entries || files.flatMap((file) => {
+    const value = readJson(path.join(directory, file));
+    return Array.isArray(value) ? value : [value];
+  });
+  if (!Array.isArray(parsed) || parsed.length > 100) throw new Error('As contas Xtream devem formar um array com no máximo 100 fontes.');
   const priority = new Map((Array.isArray(appConfig.XTREAM_SEARCH_PRIORITY) ? appConfig.XTREAM_SEARCH_PRIORITY : []).map((id, index) => [String(id), index]));
   const ids = new Set();
   return parsed.map((entry, index) => {
