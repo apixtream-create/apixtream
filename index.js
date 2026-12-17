@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const express = require('express');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { configureHttp, clampInt, safeHttpUrl } = require('./http.cjs');
 
@@ -118,6 +119,63 @@ function field(item, names) {
   return '';
 }
 
+function buildCatalogIndex(items) {
+  const index = { tmdb: new Map(), imdb: new Map(), title: new Map() };
+  const add = (map, key, item) => {
+    if (!key) return;
+    const rows = map.get(key) || [];
+    rows.push(item);
+    map.set(key, rows);
+  };
+  for (const item of items) {
+    add(index.tmdb, field(item, ['tmdb_id', 'tmdb']), item);
+    add(index.imdb, field(item, ['imdb_id', 'imdb']).toLowerCase(), item);
+    add(index.title, normalizeTitle(item.name || item.title), item);
+  }
+  return index;
+}
+
+function findCatalogMatches(cached, tmdbId, imdbId, normalizedTitle) {
+  const index = cached?.index;
+  if (!index) return (cached?.value || []).filter((item) => {
+    const idMatches = (tmdbId && field(item, ['tmdb_id', 'tmdb']) === tmdbId)
+      || (imdbId && field(item, ['imdb_id', 'imdb']).toLowerCase() === imdbId.toLowerCase());
+    const candidate = normalizeTitle(item.name || item.title);
+    return idMatches || (normalizedTitle && (candidate === normalizedTitle || (normalizedTitle.length >= 8 && candidate.includes(normalizedTitle))));
+  });
+  const candidates = new Set();
+  const add = (rows) => { for (const row of rows || []) candidates.add(row); };
+  if (tmdbId) add(index.tmdb.get(tmdbId));
+  if (imdbId) add(index.imdb.get(imdbId.toLowerCase()));
+  if (normalizedTitle) {
+    add(index.title.get(normalizedTitle));
+    if (normalizedTitle.length >= 8) {
+      for (const [title, rows] of index.title) if (title.includes(normalizedTitle)) add(rows);
+    }
+  }
+  return [...candidates];
+}
+
+function normalizeGhostVodManifestUrl(value) {
+  if (!value) return '';
+  const url = safeHttpUrl(value, 'Manifest GhostVOD');
+  if (url.protocol !== 'https:' || !url.pathname.endsWith('/manifest.json') || url.search) throw new Error('GHOSTVOD_MANIFEST_URL deve ser uma URL HTTPS terminada em /manifest.json.');
+  return `${url.origin}${url.pathname.slice(0, -'/manifest.json'.length)}`;
+}
+
+function safeExternalStreamUrl(value) {
+  const url = safeHttpUrl(value, 'URL externa de reprodução');
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const ipVersion = net.isIP(host);
+  if (!ipVersion && (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal'))) throw new Error('Host local não permitido.');
+  if (ipVersion === 4) {
+    const [a, b] = host.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224) throw new Error('IP não público não permitido.');
+  }
+  if (ipVersion === 6 && (host === '::' || host === '::1' || /^f[cd]/i.test(host) || /^fe[89ab]/i.test(host))) throw new Error('IP não público não permitido.');
+  return url.toString();
+}
+
 async function mapWithinDeadline(items, maximum, deadlineAt, mapper) {
   const results = new Array(items.length);
   let nextIndex = 0;
@@ -142,18 +200,28 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
   const sources = sourceOverride || loadSources(null, appConfig);
   const catalogCache = new Map();
   const categoryCache = new Map();
+  const indexRefreshQueue = [];
+  const indexRefreshPending = new Set();
+  const indexRefreshCooldown = new Map();
+  let activeIndexRefreshes = 0;
   const catalogPriority = [...new Set((Array.isArray(appConfig.XTREAM_CATALOG_PRIORITY)
     ? appConfig.XTREAM_CATALOG_PRIORITY
     : DEFAULT_CATALOG_PRIORITY).map((id) => String(id).trim()).filter(Boolean))];
   const searchPriorityIds = [...new Set((Array.isArray(appConfig.XTREAM_SEARCH_PRIORITY)
     ? appConfig.XTREAM_SEARCH_PRIORITY
     : []).map((id) => String(id).trim()).filter(Boolean))];
+  const searchPriorityById = new Map(searchPriorityIds.map((id) => [id.toLowerCase(), id]));
+  const searchSourceIdAliases = new Map([['cdn4k', ['cdn4k-club']]]);
   const tokenSecret = String(serviceConfig?.playbackTokenSecret || '');
   if (Buffer.byteLength(tokenSecret, 'utf8') < 32) throw new Error('Configure um playbackTokenSecret de pelo menos 32 bytes em config/service-config.json.');
-  const timeoutMs = clampInt(appConfig.XTREAM_TIMEOUT_MS, 25_000, 1_000, 25_000);
+  const timeoutMs = clampInt(appConfig.XTREAM_TIMEOUT_MS, 45_000, 1_000, 60_000);
   const searchDeadlineMs = clampInt(appConfig.XTREAM_IMDB_TIMEOUT_MS, 25_000, 1_000, 60_000);
   const imdbStreamTimeoutMs = clampInt(appConfig.IMDB_STREAM_TIMEOUT_MS, 25_000, 1_000, 60_000);
   const sourceConcurrency = clampInt(appConfig.XTREAM_SOURCE_CONCURRENCY, 8, 1, 8);
+  const indexConcurrency = clampInt(appConfig.XTREAM_INDEX_CONCURRENCY, 2, 1, 4);
+  const indexSourceLimit = clampInt(appConfig.XTREAM_INDEX_SOURCE_LIMIT, 40, 1, 50);
+  const ghostVodTimeoutMs = clampInt(appConfig.GHOSTVOD_TIMEOUT_MS, 8_000, 1_000, 15_000);
+  const ghostVodBase = normalizeGhostVodManifestUrl(process.env.GHOSTVOD_MANIFEST_URL || '');
   const cacheMs = clampInt(appConfig.CACHE_TTL_MS, 900_000, 0, 600_000);
 
   configureHttp(app, 'iracemaflix-xtream-api', {}, { rateLimit: 60, openApi: true });
@@ -188,8 +256,39 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
     if (!refresh && cached && cached.expiresAt > Date.now()) return cached.value;
     const value = await requestXtream(source, { action }, remainingMs);
     if (!Array.isArray(value)) throw new Error('catálogo upstream inválido');
-    if (cacheMs > 0) catalogCache.set(key, { value, expiresAt: Date.now() + cacheMs });
+    if (cacheMs > 0) catalogCache.set(key, { value, index: buildCatalogIndex(value), expiresAt: Date.now() + cacheMs });
     return value;
+  }
+
+  function drainIndexRefreshQueue() {
+    while (activeIndexRefreshes < indexConcurrency && indexRefreshQueue.length) {
+      const task = indexRefreshQueue.shift();
+      activeIndexRefreshes += 1;
+      getCatalog(task.source, task.kind, true, timeoutMs)
+        .then((items) => {
+          indexRefreshCooldown.delete(task.key);
+          console.info('[xtream-index] ' + JSON.stringify({ id: task.source.id, kind: task.kind, status: 'ready', count: items.length }));
+        })
+        .catch((error) => {
+          indexRefreshCooldown.set(task.key, Date.now() + 5 * 60_000);
+          console.info('[xtream-index] ' + JSON.stringify({ id: task.source.id, kind: task.kind, status: safeFailureCode(error) }));
+        })
+        .finally(() => {
+          activeIndexRefreshes -= 1;
+          indexRefreshPending.delete(task.key);
+          drainIndexRefreshQueue();
+        });
+    }
+  }
+
+  function scheduleCatalogRefresh(source, kind) {
+    const key = `${source.id}:${kind}`;
+    const cached = catalogCache.get(key);
+    if ((cached && cached.expiresAt > Date.now()) || indexRefreshPending.has(key) || (indexRefreshCooldown.get(key) || 0) > Date.now()) return false;
+    indexRefreshPending.add(key);
+    indexRefreshQueue.push({ source, kind, key });
+    drainIndexRefreshQueue();
+    return true;
   }
 
   async function getCategories(source, kind, remainingMs = timeoutMs) {
@@ -218,6 +317,54 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
   function makePlaybackPath(source, kind, id, extension) {
     const token = makePlaybackToken({ sourceId: source.id, kind, itemId: String(id), extension: String(extension || '') }, tokenSecret);
     return `/play/${token}`;
+  }
+
+  function makeExternalPlaybackPath(url) {
+    const token = makePlaybackToken({ targetUrl: safeExternalStreamUrl(url) }, tokenSecret);
+    return `/play/${token}`;
+  }
+
+  async function getGhostVodStreams({ mediaType, tmdbId, imdbId, season, episode, title }) {
+    if (!ghostVodBase) return { status: 'disabled', streams: [] };
+    let videoId = '';
+    const tmdb = String(tmdbId || '').trim().replace(/^tmdb:/i, '');
+    const imdb = String(imdbId || '').trim();
+    if (/^\d{1,12}$/.test(tmdb)) videoId = `tmdb:${tmdb}`;
+    else if (/^(?:tt)?\d{5,12}$/i.test(imdb)) videoId = imdb.toLowerCase().startsWith('tt') ? imdb.toLowerCase() : `tt${imdb}`;
+    if (!videoId) return { status: 'missing_id', streams: [] };
+    if (mediaType === 'tv' && (season == null || episode == null)) return { status: 'missing_episode', streams: [] };
+    if (mediaType === 'tv' && season != null && episode != null) videoId += `:${season}:${episode}`;
+    const type = mediaType === 'tv' ? 'series' : 'movie';
+    const endpoint = new URL(`${ghostVodBase}/stream/${type}/${encodeURIComponent(videoId)}.json`);
+    const timer = abortAfter(ghostVodTimeoutMs);
+    try {
+      const response = await fetchImpl(endpoint, { headers: { Accept: 'application/json', 'User-Agent': 'IracemaFlix-Xtream-API/1.0' }, signal: timer.signal });
+      if (!response.ok) return { status: `HTTP_${response.status}`, streams: [] };
+      const text = await response.text();
+      if (Buffer.byteLength(text, 'utf8') > 2 * 1024 * 1024) return { status: 'INVALID_PAYLOAD', streams: [] };
+      let payload;
+      try { payload = JSON.parse(text); } catch { return { status: 'INVALID_JSON', streams: [] }; }
+      const seen = new Set();
+      const streams = [];
+      for (const [index, item] of (Array.isArray(payload?.streams) ? payload.streams : []).entries()) {
+        if (streams.length >= 20) break;
+        try {
+          const url = safeExternalStreamUrl(item?.url);
+          if (seen.has(url)) continue;
+          seen.add(url);
+          const name = String(item?.title || item?.name || title || (mediaType === 'tv' ? 'Série' : 'Filme')).replace(/[\r\n]+/g, ' ').slice(0, 300);
+          const quality = name.match(/(?:2160p|1080p|720p|480p|4k)/i)?.[0] || '';
+          streams.push({
+            id: `ghostvod-${index + 1}`, name, sourceId: 'ghostvod', sourceName: 'GhostVOD',
+            kind: mediaType === 'tv' ? 'series' : 'vod', season, episode,
+            ...(quality ? { quality } : {}), playbackPath: makeExternalPlaybackPath(url)
+          });
+        } catch {}
+      }
+      return { status: streams.length ? 'matched' : 'empty', streams };
+    } catch (error) {
+      return { status: safeFailureCode(error), streams: [] };
+    } finally { timer.clear(); }
   }
 
   app.get('/api/v1/sources', (_req, res) => res.json({ sources: sources.map(safeSource) }));
@@ -323,93 +470,137 @@ function createApp({ config = null, sources: sourceOverride = null, fetchImpl = 
     if (body.sourceIds != null && (!Array.isArray(body.sourceIds) || body.sourceIds.length > 50 || body.sourceIds.some((id) => typeof id !== 'string'))) {
       return res.status(400).json({ error: 'sourceIds deve ser uma lista de até 50 IDs' });
     }
-    const requestedIds = body.sourceIds == null ? null : new Set(body.sourceIds.map((id) => id.trim()));
-    const searchSources = searchPriorityIds
-      .filter((id) => !requestedIds || requestedIds.has(id))
+    const requestedIds = body.sourceIds == null ? null : body.sourceIds.map((id) => id.trim().toLowerCase());
+    const selectedIds = requestedIds == null
+      ? searchPriorityIds
+      : [...new Set(requestedIds.flatMap((id) => [id, ...(searchSourceIdAliases.get(id) || [])]))]
+        .map((id) => searchPriorityById.get(id))
+        .filter(Boolean);
+    const searchSources = selectedIds
       .map((id) => sources.find((source) => source.id === id))
       .filter(Boolean);
-    if (!searchSources.length) return res.status(503).json({ streams: [], failedSources: [], searchedSourceIds: [], error: 'Nenhuma fonte prioritária Xtream configurada para a busca' });
+    const ghostVod = await getGhostVodStreams({ mediaType, tmdbId, imdbId, season, episode, title });
+    const streams = [...ghostVod.streams];
+    const kind = mediaType === 'movie' ? 'vod' : 'series';
+    const indexSources = searchSources.slice(0, indexSourceLimit);
+    for (const source of indexSources) scheduleCatalogRefresh(source, kind);
 
-    const deadlineAt = Date.now() + searchDeadlineMs;
-    const outputs = await mapWithinDeadline(searchSources, sourceConcurrency, deadlineAt, async (source) => {
+    const pendingSourceIds = [];
+    const indexCooldownSourceIds = [];
+    let indexRetryAfterMs = 0;
+    const attemptedById = new Map();
+    const seriesLookups = [];
+
+    for (const source of searchSources) {
+      const key = `${source.id}:${kind}`;
+      const cached = catalogCache.get(key);
+      if (!cached) {
+        const indexing = indexRefreshPending.has(key);
+        const cooldownUntil = indexRefreshCooldown.get(key) || 0;
+        const cooling = !indexing && cooldownUntil > Date.now();
+        if (indexing) pendingSourceIds.push(source.id);
+        if (cooling) {
+          indexCooldownSourceIds.push(source.id);
+          indexRetryAfterMs = Math.max(indexRetryAfterMs, cooldownUntil - Date.now());
+        }
+        attemptedById.set(source.id, { id: source.id, status: indexing ? 'index_pending' : cooling ? 'index_cooldown' : 'not_indexed', streams: 0 });
+        continue;
+      }
+      if (cached.expiresAt <= Date.now()) {
+        scheduleCatalogRefresh(source, kind);
+        pendingSourceIds.push(source.id);
+      }
+      const matches = findCatalogMatches(cached, tmdbId, imdbId, normalizedTitle).slice(0, 5);
+      if (mediaType === 'movie') {
+        const mapped = matches.map((item) => {
+          const id = itemId(item, 'vod');
+          const extension = String(item.container_extension || 'mp4');
+          return id ? {
+            id, name: String(item.name || item.title || title).slice(0, 300),
+            sourceId: source.id, sourceName: source.name, kind: 'vod',
+            quality: field(item, ['quality', 'video_quality']),
+            playbackPath: makePlaybackPath(source, 'vod', id, extension)
+          } : null;
+        }).filter(Boolean);
+        streams.push(...mapped);
+        attemptedById.set(source.id, { id: source.id, status: mapped.length ? 'matched' : 'no_match', streams: mapped.length });
+        continue;
+      }
+      if (season == null) {
+        const mapped = matches.map((item) => ({
+          id: itemId(item, 'series'), name: String(item.name || item.title || title).slice(0, 300),
+          sourceId: source.id, sourceName: source.name, kind: 'series', seasonRequired: true
+        })).filter((item) => item.id);
+        streams.push(...mapped);
+        attemptedById.set(source.id, { id: source.id, status: mapped.length ? 'matched' : 'no_match', streams: mapped.length });
+        continue;
+      }
+      for (const item of matches.slice(0, 2)) {
+        const seriesId = itemId(item, 'series');
+        if (seriesId) seriesLookups.push({ source, item, seriesId });
+      }
+      attemptedById.set(source.id, { id: source.id, status: matches.length ? 'episode_lookup_pending' : 'no_match', streams: 0 });
+    }
+
+    const episodeTimeoutMs = clampInt(appConfig.XTREAM_EPISODE_TIMEOUT_MS, 8_000, 1_000, 20_000);
+    const episodeResults = await Promise.all(seriesLookups.slice(0, 8).map(async ({ source, item, seriesId }) => {
       try {
-        const kind = mediaType === 'movie' ? 'vod' : 'series';
-        const catalog = await getCatalog(source, kind, false, deadlineAt - Date.now());
-        const matches = catalog.filter((item) => {
-          const idMatches = (tmdbId && field(item, ['tmdb_id', 'tmdb']) === tmdbId)
-            || (imdbId && field(item, ['imdb_id', 'imdb']) === imdbId);
-          if (idMatches) return true;
-          if (!normalizedTitle) return false;
-          const candidate = normalizeTitle(item.name || item.title);
-          return candidate === normalizedTitle || (normalizedTitle.length >= 8 && candidate.includes(normalizedTitle));
-        }).slice(0, 5);
-        if (mediaType === 'movie') {
-          return { source, streams: matches.map((item) => {
-            const id = itemId(item, 'vod');
-            const extension = String(item.container_extension || 'mp4');
-            return id ? {
-              id, name: String(item.name || item.title || title).slice(0, 300),
-              sourceId: source.id, sourceName: source.name, kind: 'vod',
-              quality: field(item, ['quality', 'video_quality']),
-              playbackPath: makePlaybackPath(source, 'vod', id, extension)
-            } : null;
-          }).filter(Boolean) };
-        }
-        const streams = [];
-        for (const item of matches) {
-          const seriesId = itemId(item, 'series');
-          if (!seriesId) continue;
-          if (season == null) {
-            streams.push({ id: seriesId, name: String(item.name || item.title || title).slice(0, 300), sourceId: source.id, sourceName: source.name, kind: 'series', seasonRequired: true });
-            continue;
-          }
-          const info = await requestXtream(source, { action: 'get_series_info', series_id: seriesId }, deadlineAt - Date.now());
-          const episodesBySeason = info?.episodes && typeof info.episodes === 'object' ? info.episodes : {};
-          const episodeList = Array.isArray(episodesBySeason[String(season)]) ? episodesBySeason[String(season)] : Object.values(episodesBySeason).flatMap((list) => Array.isArray(list) ? list : []);
-          const selected = episodeList.find((candidate) => Number(candidate.episode_num ?? candidate.episode ?? candidate.episode_number) === episode && Number(candidate.season ?? season) === season)
-            || episodeList.find((candidate) => Number(candidate.episode_num ?? candidate.episode ?? candidate.episode_number) === episode);
-          if (!selected) continue;
-          const id = String(selected.id ?? selected.episode_id ?? '');
-          if (!id) continue;
-          const extension = String(selected.container_extension || 'mp4');
-          streams.push({
-            id, name: String(item.name || item.title || title).slice(0, 300), sourceId: source.id, sourceName: source.name,
-            kind: 'series', season, episode, quality: field(selected, ['quality', 'video_quality']),
-            playbackPath: makePlaybackPath(source, 'series', id, extension)
-          });
-        }
-        return { source, streams };
-      } catch { return { source, streams: [], failed: true }; }
-    });
-    const streams = outputs.flatMap((result) => result.streams);
-    const completedIds = new Set(outputs.map((result) => result.source?.id).filter(Boolean));
-    const failedSources = outputs.filter((result) => result.failed).map((result) => result.source.id);
-    const unattemptedSources = searchSources.filter((source) => !completedIds.has(source.id)).map((source) => source.id);
-    const attemptedSources = outputs.map((result) => ({
-      id: result.source.id,
-      status: result.failed ? 'failed' : result.streams.length ? 'matched' : 'empty',
-      streams: result.streams.length
+        const info = await requestXtream(source, { action: 'get_series_info', series_id: seriesId }, episodeTimeoutMs);
+        const episodesBySeason = info?.episodes && typeof info.episodes === 'object' ? info.episodes : {};
+        const episodeList = Array.isArray(episodesBySeason[String(season)]) ? episodesBySeason[String(season)] : Object.values(episodesBySeason).flatMap((list) => Array.isArray(list) ? list : []);
+        const selected = episodeList.find((candidate) => Number(candidate.episode_num ?? candidate.episode ?? candidate.episode_number) === episode && Number(candidate.season ?? season) === season)
+          || episodeList.find((candidate) => Number(candidate.episode_num ?? candidate.episode ?? candidate.episode_number) === episode);
+        if (!selected) return { source, stream: null };
+        const id = String(selected.id ?? selected.episode_id ?? '');
+        if (!id) return { source, stream: null };
+        const extension = String(selected.container_extension || 'mp4');
+        return { source, stream: {
+          id, name: String(item.name || item.title || title).slice(0, 300), sourceId: source.id, sourceName: source.name,
+          kind: 'series', season, episode, quality: field(selected, ['quality', 'video_quality']),
+          playbackPath: makePlaybackPath(source, 'series', id, extension)
+        } };
+      } catch (error) { return { source, stream: null, code: safeFailureCode(error) }; }
     }));
+    for (const result of episodeResults) {
+      const state = attemptedById.get(result.source.id);
+      if (result.stream) {
+        streams.push(result.stream);
+        attemptedById.set(result.source.id, { ...state, status: 'matched', streams: (state?.streams || 0) + 1 });
+      } else if (result.code) {
+        attemptedById.set(result.source.id, { ...state, status: result.code, streams: 0 });
+      }
+    }
+
     const searchedSourceIds = searchSources.map((source) => source.id);
-    const allPrioritiesFailed = !streams.length && failedSources.length === searchSources.length && unattemptedSources.length === 0;
+    const attemptedSources = [...attemptedById.values()];
+    const indexPending = pendingSourceIds.length > 0;
+    const failedSources = attemptedSources.filter((item) => /^HTTP_|^TIMEOUT$|^INVALID_/.test(item.status)).map((item) => item.id);
+    const partial = indexPending || indexCooldownSourceIds.length > 0 || failedSources.length > 0;
     console.info('[xtream-stream-search] ' + JSON.stringify({
-      requestId: req.requestId,
-      mediaType,
-      searchedSourceIds,
-      attemptedSources,
-      failedSources,
-      unattemptedSources,
-      streams: streams.length,
-      allPrioritiesFailed,
-      elapsedMs: searchDeadlineMs - Math.max(0, deadlineAt - Date.now())
+      requestId: req.requestId, mediaType, searchedSourceIds, attemptedSources,
+      failedSources, indexPendingSources: [...new Set(pendingSourceIds)], indexCooldownSourceIds,
+      ghostVodStatus: ghostVod.status, ghostVodStreams: ghostVod.streams.length,
+      streams: streams.length, partial
     }));
-    if (allPrioritiesFailed) return res.status(502).json({ streams: [], failedSources, unattemptedSources, searchedSourceIds, attemptedSources, allPrioritiesFailed: true, error: 'Todas as fontes prioritárias Xtream falharam' });
-    res.json({ streams, failedSources, unattemptedSources, searchedSourceIds, attemptedSources, allPrioritiesFailed: false, partial: failedSources.length > 0 || unattemptedSources.length > 0 });
+    if (!streams.length && !searchSources.length && ghostVod.status === 'disabled') {
+      return res.status(503).json({ streams: [], searchedSourceIds, ghostVodStatus: ghostVod.status, error: 'Nenhuma fonte Xtream ou GhostVOD configurada' });
+    }
+    res.json({
+      streams, searchedSourceIds, attemptedSources, failedSources,
+      indexPending, indexPendingSources: [...new Set(pendingSourceIds)],
+      indexCooldownSourceIds, indexRetryAfterMs: indexPending ? 10_000 : indexRetryAfterMs,
+      ghostVodStatus: ghostVod.status, allPrioritiesFailed: false, partial
+    });
   });
 
   app.get('/play/:token', (req, res) => {
     try {
       const payload = readPlaybackToken(req.params.token, tokenSecret);
+      if (payload.targetUrl) {
+        const url = safeExternalStreamUrl(payload.targetUrl);
+        res.set('Cache-Control', 'no-store, private');
+        return res.redirect(302, url);
+      }
       const source = sources.find((candidate) => candidate.id === payload.sourceId);
       if (!source) return res.status(404).type('text/plain').send('Fonte indisponível');
       const url = streamUrl(source, payload.kind, payload.itemId, payload.extension);

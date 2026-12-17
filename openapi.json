@@ -122,7 +122,7 @@
     },
     "/api/v1/streams/search": {
       "post": {
-        "summary": "Buscar stream somente nas fontes Xtream prioritárias",
+        "summary": "Buscar streams no GhostVOD e no índice Xtream cacheado",
         "requestBody": {
           "required": true,
           "content": {
@@ -170,7 +170,7 @@
         },
         "responses": {
           "200": {
-            "description": "Streams, searchedSourceIds, attemptedSources, failedSources e unattemptedSources. Retorna 502 apenas quando todas as prioridades selecionadas falham."
+            "description": "Retorna somente streams. ghostVodStatus informa o resultado GhostVOD; indexPending e indexCooldownSourceIds indicam aquecimento/espera do índice Xtream; indexRetryAfterMs sugere quando repetir a busca."
           },
           "400": {
             "description": "Parâmetros inválidos"
