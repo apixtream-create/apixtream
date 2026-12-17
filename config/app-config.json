@@ -8,7 +8,7 @@
   "CATALOG_LIMIT": "0",
   "MAX_M3U_ITEMS": "0",
   "IMDB_STREAM_TIMEOUT_MS": 25000,
-  "XTREAM_TIMEOUT_MS": 25000,
+  "XTREAM_TIMEOUT_MS": 45000,
   "PROVIDER_SEARCH_PRIORITY": [
     "megaembed",
     "embedmovies",
@@ -47,7 +47,26 @@
     "fenixx-34996736761",
     "atlaspro4k",
     "projetotouro",
-    "fastuhdvip"
+    "fastuhdvip",
+    "sitiomacaco-alt",
+    "4smarts",
+    "magali-dellmxq",
+    "cdn4k-club",
+    "blckbr",
+    "batatadoce",
+    "mialltv",
+    "gigatvs",
+    "dsplaypro",
+    "4kfastshop",
+    "playnetclub",
+    "brabos",
+    "asxc",
+    "playfixclb",
+    "imperioflix",
+    "appdns",
+    "ovo54",
+    "capyplay-xtream",
+    "coxinhasemflango"
   ],
   "LIVE_TV_API_BASE": "https://api.reidoscanais.my",
   "LIVE_TV_CACHE_MS": "300000",
@@ -72,7 +91,7 @@
     {
       "id": "murbax",
       "name": "Murbax M3U",
-      "url": "http://murbax.com:80/get.php?username=dcruz08&password=9461Ms&type=m3u_plus"
+      "url": "http://murbax.com/get.php?username=Ws224562&password=Ws098769&type=m3u_plus"
     },
     {
       "id": "cerejadoce",
@@ -140,7 +159,29 @@
   "LIVE_TV_CAPTURE_TIMEOUT_MS": 25000,
   "M3U_SOURCE_BODY_TIMEOUT_MS": 120000,
   "XTREAM_CATALOG_PRIORITY": [
-    "clbtw"
+    "sitiomacaco-alt",
+    "magali-dellmxq",
+    "cdn4k-club",
+    "blckbr",
+    "4smarts",
+    "clbtw",
+    "lotlotdois",
+    "murbax",
+    "batatadoce",
+    "teleflixhd",
+    "mialltv",
+    "gigatvs",
+    "dsplaypro",
+    "4kfastshop",
+    "playnetclub",
+    "brabos",
+    "asxc",
+    "playfixclb",
+    "imperioflix"
   ],
-  "XTREAM_SOURCE_CONCURRENCY": 8
+  "XTREAM_SOURCE_CONCURRENCY": 8,
+  "XTREAM_INDEX_CONCURRENCY": 2,
+  "XTREAM_INDEX_SOURCE_LIMIT": 44,
+  "XTREAM_EPISODE_TIMEOUT_MS": 8000,
+  "GHOSTVOD_TIMEOUT_MS": 8000
 }
